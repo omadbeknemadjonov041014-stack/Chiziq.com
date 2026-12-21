@@ -58,7 +58,7 @@ $('del').onclick=async function(){key='';try{await put('g',null)}catch(e){}statu
 async function gem(path,body,again){var r=await fetch('https://generativelanguage.googleapis.com/v1beta/'+path,{method:body?'POST':'GET',headers:{'x-goog-api-key':key,'Content-Type':'application/json'},body:body&&JSON.stringify(body)});
 if((r.status==429||r.status==503)&&!again){await new Promise(function(f){setTimeout(f,30000)});return gem(path,body,true)}
 var j=await r.json();if(!r.ok)throw Error('Gemini: '+j.error.message);return j}
-async function models(){var l=(await gem('models?pageSize=200')).models.filter(function(m){return m.supportedGenerationMethods.includes('generateContent')}).map(function(m){return m.name});
+async function models(){var l=(await gem('models?pageSize=200')).models.filter(function(m){return (m.supportedGenerationMethods||[]).includes('generateContent')}).map(function(m){return m.name});
 var t=l.filter(function(n){return /gemini-[\d.]+-flash$/.test(n)}).sort(function(a,b){return b.localeCompare(a,undefined,{numeric:true})})[0]||'models/gemini-flash-latest';
 var im=['3.1-flash-image','3.1-flash-lite-image','2.5-flash-image'].map(function(v){return 'models/gemini-'+v}).find(function(n){return l.includes(n)})||l.find(function(n){return /flash.*image/.test(n)});
 if(!im)throw Error('Kalitingizda rasm modeli topilmadi.');return[t,im]}
