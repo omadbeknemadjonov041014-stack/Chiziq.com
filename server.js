@@ -55,9 +55,11 @@ $('save').onclick=async function(){var v=$('g').value.trim();if(!v)return;key=v;
 try{var a=await get('aes');if(!a){a=await crypto.subtle.generateKey({name:'AES-GCM',length:256},false,['encrypt','decrypt']);await put('aes',a)}var iv=crypto.getRandomValues(new Uint8Array(12));await put('g',{iv:iv,d:await crypto.subtle.encrypt({name:'AES-GCM',iv:iv},a,new TextEncoder().encode(v))});status()}catch(e){$('st').textContent='Saqlanmadi, sahifa yopilguncha ishlaydi.'}};
 $('del').onclick=async function(){key='';try{await put('g',null)}catch(e){}status()};
 
-async function gem(path,body,again){var r=await fetch('https://generativelanguage.googleapis.com/v1beta/'+path,{method:body?'POST':'GET',headers:{'x-goog-api-key':key,'Content-Type':'application/json'},body:body&&JSON.stringify(body)});
+async function gem(path,body,again){var r,j;
+try{r=await fetch('/gem',{method:'POST',headers:{'Content-Type':'application/json','x-gemini-key':key},body:JSON.stringify({path:path,body:body})});j=await r.json()}
+catch(e){if(!again)return gem(path,body,true);throw Error('Internet yoki server bilan aloqa uzildi. Qayta urinib ko‘ring.')}
 if((r.status==429||r.status==503)&&!again){await new Promise(function(f){setTimeout(f,30000)});return gem(path,body,true)}
-var j=await r.json();if(!r.ok)throw Error('Gemini: '+j.error.message);return j}
+if(!r.ok)throw Error('Gemini: '+((j.error&&j.error.message)||j.error||r.status));return j}
 async function models(){var l=(await gem('models?pageSize=200')).models.filter(function(m){return (m.supportedGenerationMethods||[]).includes('generateContent')}).map(function(m){return m.name});
 var t=l.filter(function(n){return /gemini-[\d.]+-flash$/.test(n)}).sort(function(a,b){return b.localeCompare(a,undefined,{numeric:true})})[0]||'models/gemini-flash-latest';
 var im=['3.1-flash-image','3.1-flash-lite-image','2.5-flash-image'].map(function(v){return 'models/gemini-'+v}).find(function(n){return l.includes(n)})||l.find(function(n){return /flash.*image/.test(n)});
@@ -106,12 +108,32 @@ draw();load();
 function send(res, code, type, body) { res.writeHead(code, { 'Content-Type': type, 'Cache-Control': 'no-store' }); res.end(body); }
 const fail = (res, code, msg) => send(res, code, 'application/json', JSON.stringify({ error: msg }));
 
+// Gemini so'rovini uzatadi. Foydalanuvchi kaliti saqlanmaydi va logga yozilmaydi.
+function gemini(req, res) {
+  const chunks = []; let size = 0;
+  req.on('data', c => { size += c.length; if (size > 8e6) req.destroy(); else chunks.push(c); });
+  req.on('end', async () => {
+    try {
+      const { path, body } = JSON.parse(Buffer.concat(chunks).toString());
+      const key = req.headers['x-gemini-key'];
+      if (!key || !/^models(\?pageSize=200|\/[\w.-]+:generateContent)$/.test(path)) return fail(res, 400, 'So‘rov noto‘g‘ri');
+      const r = await fetch('https://generativelanguage.googleapis.com/v1beta/' + path, {
+        method: body ? 'POST' : 'GET',
+        headers: { 'x-goog-api-key': key, 'Content-Type': 'application/json' },
+        body: body ? JSON.stringify(body) : undefined
+      });
+      send(res, r.status, 'application/json', Buffer.from(await r.arrayBuffer()));
+    } catch (e) { fail(res, 502, 'Server Gemini bilan bog‘lana olmadi'); }
+  });
+}
+
 http.createServer((req, res) => {
   if (req.method === 'GET' && req.url.split('?')[0] === '/') return send(res, 200, 'text/html; charset=utf-8', HTML);
-  if (req.method !== 'POST' || req.url !== '/tts') return fail(res, 404, 'Topilmadi');
+  if (req.method !== 'POST' || (req.url !== '/tts' && req.url !== '/gem')) return fail(res, 404, 'Topilmadi');
   // Boshqa saytlardan chaqirishni to'sadi
   const origin = req.headers.origin;
   if (!origin || origin.split('//')[1] !== req.headers.host) return fail(res, 403, 'Ruxsat yo‘q');
+  if (req.url === '/gem') return gemini(req, res);
   let raw = '';
   req.on('data', c => { raw += c; if (raw.length > 5000) req.destroy(); });
   req.on('end', async () => {
